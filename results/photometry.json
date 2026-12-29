@@ -1,0 +1,29 @@
+{
+ "n_lidar": 6000,
+ "n_photo": 31947,
+ "n_images": 12,
+ "Geometry": {
+  "err_rms": 1.33681,
+  "err_p99": 3.71176,
+  "err_max": 9.32562,
+  "ang_median": 13.549,
+  "ang_p99": 66.2097,
+  "seconds": 21.5785,
+  "iterations": 20,
+  "rms_z": 0.630295,
+  "rms_photo": null
+ },
+ "Photometry": {
+  "err_rms": 0.783417,
+  "err_p99": 2.1263,
+  "err_max": 16.097,
+  "ang_median": 4.2037,
+  "ang_p99": 28.3592,
+  "seconds": 53.0881,
+  "iterations": 40,
+  "rms_z": 1.04065,
+  "rms_photo": 6.2535
+ },
+ "albedo_rel_err_rms_pct": 2.4754,
+ "albedo_rel_err_p99_pct": 7.28552
+}

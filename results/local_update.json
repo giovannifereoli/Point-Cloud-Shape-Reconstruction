@@ -1,0 +1,50 @@
+{
+ "campaign": {
+  "n_obs": 12,
+  "range_m": 600.0,
+  "sigma_range": 0.05,
+  "sigma_angle": 5e-05,
+  "n_points": 30000,
+  "cap_deg": 10.0,
+  "site": [
+   0.350456,
+   -0.450586,
+   0.821068
+  ],
+  "n_local": 30000
+ },
+ "global_seconds": 35.8517,
+ "local_seconds": 6.95606,
+ "refined_global_seconds": 34.0377,
+ "region_leaves": 42,
+ "total_leaves": 420,
+ "local_unknowns": 1803,
+ "global_unknowns": 20034,
+ "max_change_outside": 5.68434e-14,
+ "max_normal_jump_deg": 9.76083e-08,
+ "max_gap": 8.07021e-14,
+ "site_before": {
+  "err_rms": 0.377825,
+  "err_p99": 1.25303,
+  "err_max": 1.68405,
+  "ang_median": 3.4606,
+  "ang_p99": 10.6674
+ },
+ "site_local": {
+  "err_rms": 0.0382886,
+  "err_p99": 0.124068,
+  "err_max": 0.215736,
+  "ang_median": 1.90161,
+  "ang_p99": 8.79818
+ },
+ "site_global_refit": {
+  "err_rms": 0.0384163,
+  "err_p99": 0.126099,
+  "err_max": 0.217313,
+  "ang_median": 1.92385,
+  "ang_p99": 8.74673
+ },
+ "sigma_n_before_median": 0.061948,
+ "sigma_n_after_median": 0.00332879,
+ "local_rms_z": 1.27552
+}

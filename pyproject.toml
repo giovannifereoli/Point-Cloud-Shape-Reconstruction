@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bezshape"
+version = "0.1.0"
+description = "Small-body shape models as stitched Bezier patches fitted to point clouds with per-point covariance"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Giovanni Fereoli" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "scipy>=1.10"]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.8", "fonttools"]   # figures (bezshape.plotting, figstyle)
+fast = ["scikit-sparse"]                  # CHOLMOD factorisation instead of SuperLU
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["bezshape"]
+py-modules = ["figstyle"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

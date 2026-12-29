@@ -1,0 +1,25 @@
+{
+ "n_points": 56249,
+ "n_leaves": 616,
+ "leaves_per_level": [
+  4,
+  3,
+  37,
+  572
+ ],
+ "seconds": 58.3329,
+ "rms_z": 9.5328,
+ "median_abs_z": 4.47763,
+ "dist_rms": 0.148723,
+ "dist_median": 0.0720145,
+ "dist_p99": 0.470446,
+ "finest_patch_m": [
+  1.91488,
+  1.91254
+ ],
+ "sigma_median": 0.0016529,
+ "sigma_p95": 0.00231615,
+ "err_face_rms": 0.224357,
+ "root_patch_m": 15.3097,
+ "folded_area_fraction": 0.0283374
+}

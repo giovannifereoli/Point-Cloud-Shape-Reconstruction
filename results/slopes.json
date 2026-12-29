@@ -1,0 +1,14 @@
+{
+ "density": 1900.0,
+ "period_h": 12.13,
+ "n_triangles": 19200,
+ "seconds": 76.8959,
+ "mass_kg": 33763400000.0,
+ "g_min": 5.6226e-05,
+ "g_max": 8.20255e-05,
+ "slope_mean": 13.0723,
+ "slope_p99": 40.6125,
+ "slope_truth_mean": 13.3115,
+ "slope_err_rms": 3.03204,
+ "slope_err_median_abs": 1.65141
+}

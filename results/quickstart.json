@@ -1,0 +1,9 @@
+{
+ "n_points": 30000,
+ "n_leaves": 90,
+ "rms_z": 1.09541,
+ "dist_rms": 0.332505,
+ "volume_model": 263208000.0,
+ "volume_truth": 263201000.0,
+ "max_normal_jump_deg": 7.14261e-09
+}
