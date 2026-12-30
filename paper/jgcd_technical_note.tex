@@ -1,0 +1,507 @@
+% JGCD Engineering Note -- covariance-weighted Bezier-patch shape models of small bodies
+% Official AIAA journal template (new-aiaa.cls): single column, double spaced, no abstract for Notes.
+% Every number in this Note comes from results/*.json, written by the scripts in examples/
+% (run: python examples/run_all.py). Figures are read from ../results/figures.
+\documentclass[journal]{new-aiaa}
+\usepackage{amsmath,bm}
+\usepackage{graphicx}
+\usepackage{siunitx}
+\usepackage{array}
+\hypersetup{hidelinks}
+\graphicspath{{../results/figures/}}
+\sisetup{detect-all,group-separator={,},group-minimum-digits=4}
+
+\newcommand{\vect}[1]{\bm{#1}}
+\newcommand{\mat}[1]{\mathbf{#1}}
+
+\title{Covariance-Weighted B\'ezier Patch Shape Models of Small Bodies with hp-Refinement and Local Updates}
+
+% TODO: co-authors, membership grades, e-mail
+\author{Giovanni Fereoli\footnote{Graduate Research Assistant, Ann and H.J. Smead Department of Aerospace Engineering
+Sciences, Colorado Center for Astrodynamics Research, 431 UCB. AIAA Member.}}
+\affil{University of Colorado Boulder, Boulder, Colorado 80309}
+
+\begin{document}
+\maketitle
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+\lettrine{S}{hape} models of small bodies enter navigation as the reference for altimetry and terrain-relative
+navigation, enter gravity modeling through the constant-density polyhedron \cite{Werner1997}, and enter surface
+operations through slopes. They are built from stereophotoclinometry \cite{Gaskell2008} and laser altimetry
+\cite{Barnouin2020} as triangle meshes or local digital terrain models. A mesh is flat on every facet, so its
+normals and slopes jump at every edge; refining it means remeshing; and the uncertainty of each measurement
+usually enters only as a scalar weight, although a lidar return or a stereo point is far better known along some
+directions than along others.
+
+This Note describes and tests in simulation a shape estimator built on a different representation:
+tensor-product B\'ezier patches \cite{Farin2002} on a quadtree forest over the six faces of a cube
+\cite{Ronchi1996}. It offers four properties that a mesh does not. 1) The resolution is set by two numbers per
+patch, its size $h$ and its polynomial degree $p$, and both can be changed locally without changing the surface
+(hp-refinement). 2) The patches are stitched with continuity of position (C0) or of the tangent plane (G1)
+\cite{Peters2002}, so normals and slopes are continuous where required. 3) Every point carries its own
+$3\times3$ covariance, which enters the fit through a point-to-plane Mahalanobis weight. 4) A zone that receives
+new data can be refit alone: the rest of the model is unchanged to round-off and the continuity across the border
+of the zone holds exactly. A formal uncertainty of the surface along its normal follows from the factorized normal
+equations, and photometric images can be added to constrain the normals and an albedo map.
+
+The model and the estimator are given in Secs.~II and III, the simulated data in Sec.~IV, and the results on
+(25143) Itokawa and on a terrain model of (101955) Bennu in Sec.~V. The software, the simulation pipeline, and the
+scripts that produce every number and figure are open source.\footnote{\texttt{bezshape}, a Python package;
+TODO: repository URL.}
+
+% ---------------------------------------------------------------------------
+\section{Shape Model}
+\subsection{Patch Layout}
+A closed body is parameterized on the surface of the cube $[-1,1]^3$. Each face $f$ has parameters
+$(s,t)\in[0,1]^2$ and is divided into $n_r\times n_r$ root patches, each the root of a quadtree. A leaf of the forest
+is the key $(f,\ell,i,j)$ with $0\le i,j<n_r2^\ell$: it covers $[ih,(i+1)h]\times[jh,(j+1)h]$ of face $f$, with
+$h=1/(n_r2^\ell)$, and has local parameters $u=s/h-i$, $v=t/h-j$. An open surface (a terrain) uses one face. Leaf
+corners lie on an integer lattice of $2^{24}$ points per root-patch side, so shared edges, hanging nodes (a coarse
+edge against finer ones), and the eight cube corners are found exactly, without tolerances. Each leaf carries a
+B\'ezier patch of degree $p$,
+\begin{equation}
+\vect S(u,v)=\sum_{a=0}^{p}\sum_{b=0}^{p}B_a^p(u)\,B_b^p(v)\,\vect P_{ab},
+\qquad B_a^p(u)=\binom{p}{a}u^a(1-u)^{p-a},
+\label{eq:patch}
+\end{equation}
+with control points $\vect P_{ab}\in\mathbb R^3$. Splitting a leaf into four (de Casteljau subdivision) and raising
+its degree (degree elevation) are exact \cite{Farin2002}: hp-refinement changes the unknowns, not the surface. The
+first fit starts from an ellipsoid fitted to the data, mapped from the cube by the equiangular gnomonic map
+\cite{Ronchi1996}; afterwards the cube serves only as the parameter domain.
+
+\subsection{Continuity}
+\emph{C0.} Along a contact (a segment shared by two leaves) the two boundary curves must coincide. The side of the
+finer leaf, or of the higher degree, is the slave: its edge control points are
+$\vect e_s=\mat E\,\mat R\,\vect e_m$, with $\mat R$ the restriction of the master's edge curve to the shared
+interval and $\mat E$ the degree elevation. Resolving all such relations, chains included, gives a sparse basis
+\begin{equation}
+\vect x=\mat Z\,\vect y
+\label{eq:c0}
+\end{equation}
+from the free (master) control points $\vect y$ to all control points $\vect x$. Every fit is done in $\vect y$, so
+every model is C0 by construction.
+
+\emph{G1.} With $\vect D_A$, $\vect D_B$ the inward cross-boundary derivatives of the two patches at a point of a
+contact (per lattice unit), $h_A$, $h_B$ their sizes, and $\vect E'$ the derivative along the edge, the tangent planes
+agree if
+\begin{equation}
+\frac{\vect D_A}{h_A}+\frac{\vect D_B}{h_B}+\alpha(x)\,\frac{\vect E'}{L}=\vect 0,
+\label{eq:g1}
+\end{equation}
+where $L$ is the root-patch size and $x$ the position along the contact. $\alpha=0$ is parametric C1 with the cube
+faces unfolded flat. At the eight cube corners three patches meet, and parametric C1 is impossible there; along a cube
+edge of length $E$ we use
+\begin{equation}
+\alpha(x)=\alpha_0\left[\max\!\left(0,1-\frac{x}{L}\right)-\max\!\left(0,1-\frac{E-x}{L}\right)\right],
+\qquad \alpha_0=-2\cos\frac{2\pi}{3}=1,
+\label{eq:alpha}
+\end{equation}
+the usual vertex-enclosure choice for a vertex of valence three \cite{Peters2002}, tapered to zero one root patch
+away from each corner. Because $\alpha$ depends only on the position along the cube edge and not on the leaf layout,
+a refined G1 model is still G1, and a local refit of a refined zone remains feasible. Equation~(\ref{eq:g1}) is a
+polynomial identity of degree $q=\max(p_A,p_B)$; its $q+1$ Bernstein coefficients give linear rows
+$\mat G\vect y=\vect 0$ per coordinate. The rows are homogeneous and may be redundant around vertices.
+
+% ---------------------------------------------------------------------------
+\section{Estimation}
+\subsection{Objective and Weights}
+The data are points $\vect x_k$ with covariances $\mat\Sigma_k$. With foot points $\vect S_k=\vect S(u_k,v_k)$
+on the model and outward unit normals $\vect n_k$, the estimator minimizes
+\begin{equation}
+J=\sum_k \vect r_k^{\mathsf T}\mat W_k\vect r_k
++\lambda\sum_\ell h_\ell^{-2}\,\|\vect x_\ell-\vect x_\ell^{\rm ref}\|_{\mat K_{\rm tp}}^2
++\lambda\sum_e\kappa_e\,\|\mat C_e(\vect x-\vect x^{\rm ref})\|^2
++\varepsilon\sum_\ell h_\ell^{2}\,\|\vect x_\ell-\vect x_\ell^{\rm ref}\|_{\mat M}^2,
+\qquad \vect r_k=\vect x_k-\vect S_k,
+\label{eq:J}
+\end{equation}
+over the free control points, with the G1 rows as constraints when G1 is required. Eliminating the foot-point
+parameters to first order leaves the normal component of each residual with its Mahalanobis variance,
+\begin{equation}
+\mat W_k=\frac{\vect n_k\vect n_k^{\mathsf T}}{\vect n_k^{\mathsf T}\mat\Sigma_k\vect n_k}+\tau\,\mat\Sigma_k^{-1},
+\label{eq:W}
+\end{equation}
+the point-to-plane weight of registration \cite{Chen1992} and of squared-distance curve fitting
+\cite{Wang2006}, generalized to an anisotropic covariance; the small $\tau$ damps the tangential motion of the foot
+points. The quantity $z_k=\vect n_k^{\mathsf T}\vect r_k/(\vect n_k^{\mathsf T}\mat\Sigma_k\vect n_k)^{1/2}$ is the
+normalized residual.
+
+\subsection{Regularization}
+The second term of Eq.~(\ref{eq:J}) is the thin-plate energy of the change from a reference model
+$\vect x^{\rm ref}$ (the prior ellipsoid, or the model being updated), with
+$\mat K_{\rm tp}=\mat M_2\otimes\mat M_0+2\mat M_1\otimes\mat M_1+\mat M_0\otimes\mat M_2$ and $\mat M_i$ the Gram
+matrices of the $i$th derivatives of the Bernstein basis; the factor $h_\ell^{-2}$ makes it the same continuous
+energy whatever the patch size. The thin-plate energy is a sum over patches, so in a C0 model a crease along a patch
+edge costs nothing and poorly observed edges fold. The third term closes this gap as C0 interior-penalty methods do
+for fourth-order problems \cite{Engel2002,Brenner2005}: $\mat C_e$ are the G1 rows of contact $e$ (a second
+difference of the control net across the edge), weighted by the cost of the same difference inside a patch,
+\begin{equation}
+\kappa_e=\frac{4q^2(q-1)}{(q+1)\,h_e^2}.
+\label{eq:kappa}
+\end{equation}
+The penalty is soft: data that call for a crease produce one. The last term is a small ridge. The scales are
+\begin{equation}
+\lambda=\bar w\,l_c^4,\qquad \varepsilon=\epsilon_r\,\bar w,
+\label{eq:scale}
+\end{equation}
+with $\bar w$ the data information per unit face area, $\sum_k\sigma_k^{-2}$ over the area of the patches with data,
+and $l_c$ a cutoff length in face units: corrections longer than $l_c$ follow the data, shorter ones are damped. The
+first fit stores $\bar w$ with the model and later fits reuse it, so dense new data resolve finer detail where they
+are instead of raising the smoothing. In the first iterations $l_c$ starts at $0.1$ and halves at every iteration
+down to its final value (continuation), so the surface approaches the data before it may bend.
+
+\subsection{Solution}
+Each outer iteration 1) computes the weights at the current foot points, 2) assembles the sparse normal equations of
+Eq.~(\ref{eq:J}) patch by patch, 3) reduces them to the free masters through Eq.~(\ref{eq:c0}), 4) solves, and 5)
+projects every point on the new surface by Newton iterations in the Mahalanobis metric $\mat\Sigma_k^{-1}$,
+crossing patches and cube faces. With the foot points fixed, the patch is linear in the control points, so step 4 is
+a linear least-squares problem. In C0 it is one sparse factorization. In G1 the constraints are enforced by the
+method of multipliers \cite{Hestenes1969,Nocedal2006}: one factorization of $\mat K=\mat A+\rho\mat G^{\mathsf
+T}\mat G$, with $\mat A$ the reduced normal matrix and $\rho$ a thousand times the ratio of the mean diagonals of
+$\mat A$ and $\mat G^{\mathsf T}\mat G$, then back-substitutions
+\begin{equation}
+\mat K\vect y_j=\vect b-\mat G^{\mathsf T}\vect\mu_j+\rho\,\mat G^{\mathsf T}\vect d,
+\qquad \vect\mu_{j+1}=\vect\mu_j+\rho\,(\mat G\vect y_j-\vect d),
+\label{eq:al}
+\end{equation}
+which converge to the exact constrained solution whatever the redundancy of the rows. The multipliers of one outer
+iteration start the next. The outer iterations stop when the normalized residual RMS changes by less than $10^{-3}$
+of its value or increases twice in a row, and the best iterate after the continuation is returned.
+
+\subsection{Local Updates}
+For a region $\mathcal R$ of leaves, only the masters whose support lies inside $\mathcal R$ are free; the others
+are moved to the right-hand side, and so are the G1 rows' contributions from fixed masters ($\vect d\ne\vect 0$ in
+Eq.~(\ref{eq:al})). Only the points whose foot points lie in $\mathcal R$ or in one ring of leaves around it are
+projected. The leaves outside $\mathcal R$ are therefore unchanged to round-off, the continuity across the border
+of $\mathcal R$ holds exactly, and the cost scales with the region, not with the body.
+
+\subsection{Formal Uncertainty}
+The factorization of the last iteration gives the formal (noise-only) covariance of the free masters,
+$\mat A^{-1}$ (C0) or its large-$\rho$ approximation $\mat K^{-1}$ (G1). The formal 1$\sigma$ of the surface along
+its normal at $(u,v)$ is
+\begin{equation}
+\sigma_n^2=\vect q^{\mathsf T}\mat A^{-1}\vect q,\qquad
+\vect q=\mat Z_F^{\mathsf T}\left(\vect B(u,v)\otimes\vect n\right),
+\label{eq:sigma}
+\end{equation}
+with $\vect B$ the patch basis of Eq.~(\ref{eq:patch}) and $\mat Z_F$ the columns of $\mat Z$ of the free masters.
+It does not contain the representation error of the model, the detail finer than the patches can follow, which is
+quantified in Sec.~V.
+
+\subsection{Photometry, Gravity, and Slopes}
+A photometric observation is a reflectance $I_k=A(\vect x_k)R(\mu_{0k},\mu_k,\alpha_k)$ with
+$\mu_0=\vect n\cdot\vect s$ and $\mu=\vect n\cdot\vect o$ for the Sun and view directions $\vect s$ and $\vect o$,
+$R$ the lunar-Lambert law \cite{McEwen1991}, and the albedo $A$ a scalar B\'ezier field on the same patches. The
+derivatives of $I_k$ with respect to the control points follow from $\vect n=\vect S_u\times\vect S_v/|\vect
+S_u\times\vect S_v|$; their Gauss--Newton blocks, Huber-weighted and Levenberg--Marquardt damped, are added to the
+normal equations after a geometry-only stage. The tessellated model is watertight by construction and gives the
+constant-density polyhedron gravity \cite{Werner1997}; the slope is the angle between the outward normal and the
+opposite of gravity plus the centrifugal acceleration of a uniform spin.
+
+% ---------------------------------------------------------------------------
+\section{Simulation Setup}
+The truth bodies are the 49,152-facet shape model of Itokawa \cite{GaskellItokawa} % TODO: confirm the provenance of data/Itokawa.obj (plate count matches the 64q Gaskell model)
+and a pre-touch-and-go terrain model of a site on Bennu % TODO: provenance of data/BENNU_preTag.obj
+of about $44\times44$~m. Points are sampled uniformly in area, kept when an observer sees them (facing, incidence,
+and a z-buffer test against \num{200000} or more occluder samples), and displaced by noise drawn from their
+covariance. A lidar point at range $\rho$ along the unit line of sight $\vect l$ has
+$\mat\Sigma=\sigma_r^2\vect l\vect l^{\mathsf T}+(\rho\sigma_\theta)^2(\mat I-\vect l\vect l^{\mathsf T})$, range
+noise along the beam and pointing noise across it. Table~\ref{tab:data} lists the data sets and
+Table~\ref{tab:setup} the estimator setup. The shape error is the distance from \num{30000} area-uniform samples of
+the truth surface to the model; the normal error is the angle between the model normal and the truth normal at the
+foot points. Wall times are for a laptop (Apple M3 Pro) and are indicative only.
+
+\begin{table}[!tbp]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\caption{Simulated data sets. Stations: observer positions; $\sigma_r$, $\sigma_\theta$: lidar range and pointing
+noise ($1\sigma$); points: returns kept after visibility.}
+\label{tab:data}
+\begin{tabular}{lllrrrrr}
+\hline\hline
+Data set & Truth & Stations & Range, m & $\sigma_r$, m & $\sigma_\theta$, mrad & Points & Used in \\
+\hline
+Global survey & Itokawa & 40, Fibonacci sphere & 2500 & 0.5 & 0.1 & \num{60000} & Secs.~V.A--V.E, V.G \\
+Site campaign & Itokawa, \SI{10}{\degree} cap & 12, cap & 600 & 0.05 & 0.05 & \num{30000} & Secs.~V.D, V.G \\
+Sparse survey & Itokawa & 12, Fibonacci sphere & 3000 & 2.0 & 0.5 & \num{6000} & Sec.~V.E \\
+Images & Itokawa & 12 Sun directions & -- & -- & -- & \num{31947} & Sec.~V.E \\
+Terrain scan & Bennu site & 16, \SI{35}{\degree} cap & 60 & 0.02 & 0.1 & \num{56249} & Sec.~V.F \\
+\hline\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[!tbp]
+\centering\footnotesize
+\caption{Estimator setup (all cases unless stated).}
+\label{tab:setup}
+\begin{tabular}{l>{\raggedright\arraybackslash}p{3.9in}}
+\hline\hline
+Item & Value \\
+\hline
+Global model & $n_r=8$ root patches per face side, degree $p=4$: 384 patches, \num{6146} masters (\num{18438} unknowns) \\
+Prior & Ellipsoid fitted to the cloud \\
+Weights & Eq.~(\ref{eq:W}), $\tau=0.05$; no robust loss (no outliers simulated) \\
+Regularization & $l_c=0.01$ face units (continuation from 0.1), $\epsilon_r=10^{-5}$, edge term Eq.~(\ref{eq:kappa}) in C0 \\
+G1 solver & Method of multipliers, Eq.~(\ref{eq:al}); stop at $\max|\mat G\vect y-\vect d|\le10^{-11}\max|\vect y|$ \\
+Outer iterations & At most 25; stop on a relative change below $10^{-3}$ \\
+Photometry & Lunar-Lambert law, 1\% reflectance noise ($1\sigma$), albedo cutoff 0.05 face units \\
+Terrain & One face, $n_r=4$, $p=3$, residual-driven h-refinement to level 3, final global refit \\
+\hline\hline
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------------
+\section{Results}
+\subsection{Global Model: C0 Versus G1}
+Table~\ref{tab:global} compares the two stitchings on the global survey, whose points have a median isotropic
+$1\sigma$ of \SI{0.35}{m}. Both converge in 14--15 iterations to a normalized residual RMS of 1.19--1.21 and a shape
+error of \SIrange{0.28}{0.29}{m} RMS, below the noise of a single point. The edge term of Eq.~(\ref{eq:kappa}) is
+what makes the C0 model usable: without it the same fit folds along poorly observed patch edges, with normal jumps
+up to \SI{167}{\degree} and a maximum shape error of \SI{5.4}{m}, against \SI{2.7}{m} with it. Even so, the C0
+normals jump by up to \SI{42}{\degree} across patch edges, while the G1 jumps stay below $10^{-7}$ degrees
+(Fig.~\ref{fig:global}d); at this resolution the G1 constraints cost \SI{0.01}{m} of accuracy, and G1 is
+therefore the default.
+
+\begin{table}[!tbp]
+\centering\footnotesize
+\caption{Global fits of Itokawa (\num{60000} points, 384 patches of degree 4). Normal jump: angle between the
+normals of two patches on their common edge.}
+\label{tab:global}
+\begin{tabular}{lrr}
+\hline\hline
+ & C0 & G1 \\
+\hline
+Outer iterations & 15 & 14 \\
+Normalized residual RMS & 1.19 & 1.21 \\
+Shape error RMS / 99th percentile / maximum, m & 0.283 / 0.88 / 2.71 & 0.293 / 0.91 / 2.82 \\
+Normal error median / 99th percentile, deg & 2.74 / 11.3 & 2.72 / 10.7 \\
+Normal jump median / maximum, deg & 3.8 / 42.0 & $2\times10^{-13}$ / $1.0\times10^{-7}$ \\
+Volume relative error & $1.0\times10^{-5}$ & $6.3\times10^{-6}$ \\
+Formal normal $1\sigma$ median, m & 0.081 & 0.075 \\
+Truth samples within $1\sigma$ / $2\sigma$ / $3\sigma$, \% & 30 / 53 / 69 & 27 / 48 / 64 \\
+\hline\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[!tbp]
+\centering
+\begin{minipage}[b]{0.49\textwidth}\centering
+\includegraphics[width=\textwidth]{itokawa_model.pdf}\\a) G1 model and its 384 patches
+\end{minipage}\hfill
+\begin{minipage}[b]{0.49\textwidth}\centering
+\includegraphics[width=\textwidth]{itokawa_sigma.pdf}\\b) Formal normal $1\sigma$
+\end{minipage}\\[1ex]
+\begin{minipage}[b]{0.49\textwidth}\centering
+\includegraphics[width=\textwidth]{itokawa_error.pdf}\\c) Truth $-$ model
+\end{minipage}\hfill
+\begin{minipage}[b]{0.49\textwidth}\centering
+\includegraphics[width=\textwidth]{itokawa_continuity.pdf}\\d) Normal jumps across patch edges
+\end{minipage}
+\caption{Global G1 model of Itokawa from the simulated survey: layout, formal and actual errors, and continuity of
+C0 and G1 models.}
+\label{fig:global}
+\end{figure}
+
+\subsection{Formal Versus Actual Uncertainty}
+The formal $\sigma_n$ of Eq.~(\ref{eq:sigma}) maps the survey geometry (Fig.~\ref{fig:global}b): it is lowest where
+many stations see the surface at small incidence and highest in concavities and on steep flanks. The actual errors
+(Fig.~\ref{fig:global}c) are larger: only 27\% of the truth samples lie within $1\sigma$ of the G1 model and 64\%
+within $3\sigma$ (Table~\ref{tab:global}), and the RMS of error over $\sigma_n$ is 4.0. Figure~\ref{fig:profile}
+shows why on the equatorial section: the noise is averaged down to a few centimeters, and what remains is
+representation error, boulders and edges narrower than the patches (about \SI{32}{m} across) can follow, which
+Eq.~(\ref{eq:sigma}) does not contain. A reported uncertainty must therefore either scale the formal one (here by about four) or, better,
+come with a resolution adequate to the terrain; the next two subsections show the second option.
+
+\begin{figure}[!tbp]
+\centering
+\includegraphics[width=\textwidth]{itokawa_profile.pdf}
+\caption{Equatorial section of Itokawa: truth, G1 model, and lidar points (top); truth $-$ model along the normal
+with formal $1\sigma$, $2\sigma$, $3\sigma$ bands (bottom).}
+\label{fig:profile}
+\end{figure}
+
+\subsection{hp-Refinement}
+Figure~\ref{fig:hp} shows the shape error and the wall time of uniform models with $n_r\in\{2,4,8,12\}$ and
+$p\in\{3,4,5\}$ on the global survey. The shape error falls from \SIrange{1.1}{1.6}{m} with 24 patches
+($n_r=2$) to \SIrange{0.22}{0.29}{m} with 864 ($n_r=12$), and the normalized residual RMS approaches one (1.07
+with \num{64806} unknowns): the finest models leave mostly noise in the residuals. At equal size, a higher degree
+pays once the patches are small: \num{28806} unknowns as $p=5$, $n_r=8$ give \SI{0.253}{m} (G1), \num{23334}
+as $p=3$, $n_r=12$ give \SI{0.290}{m}. G1 costs accuracy only on coarse models, where its constraints take a
+larger share of the freedom (\SI{0.82}{m} against \SI{0.55}{m} for $p=3$, $n_r=4$); with $p\ge4$ and $n_r\ge8$
+the two stitchings agree within \SI{0.01}{m}. Wall times grow from \SIrange{6}{162}{s}, about in proportion to
+the number of unknowns.
+
+\begin{figure}[!tbp]
+\centering
+\begin{minipage}[b]{0.49\textwidth}\centering
+\includegraphics[width=\textwidth]{itokawa_hp.pdf}\\a) Shape error
+\end{minipage}\hfill
+\begin{minipage}[b]{0.49\textwidth}\centering
+\includegraphics[width=\textwidth]{itokawa_time.pdf}\\b) Wall time
+\end{minipage}
+\caption{Uniform hp-refinement on Itokawa: shape error and wall time against the number of unknowns, C0 and G1,
+degrees 3 to 5.}
+\label{fig:hp}
+\end{figure}
+
+\subsection{Local Update}
+A close-range campaign (Table~\ref{tab:data}) observes a site of \SI{10}{\degree} half-angle. The leaves under
+the new data are split twice, and a G1 fit of the global survey plus the campaign is run in the region made of
+these leaves and one ring around them: 42 of 420 leaves, \num{1803} unknowns against \num{20034} for the whole
+refined model. Outside the region the model changes by at most \SI{5.7e-14}{m}; across its border the normal jumps
+stay below $10^{-7}$ degrees. In the site the shape error drops from \SI{0.378}{m} to \SI{0.038}{m} RMS, the
+same as a global refit of the refined model (\SI{0.038}{m}), and the median formal $\sigma_n$ from \SI{0.062}{m}
+to \SI{0.0033}{m} (Fig.~\ref{fig:local}). The local fit takes \SI{7}{s}, the global refit \SI{34}{s}. The two agree because $\bar w$ in Eq.~(\ref{eq:scale}) is kept from
+the first fit: recomputed from the dense campaign, it would raise $\lambda$ in the site and smooth away the detail
+the campaign resolves.
+
+\begin{figure}[!tbp]
+\centering
+\begin{minipage}[b]{0.49\textwidth}\centering
+\includegraphics[width=\textwidth]{local_scene.pdf}\\a) Formal $\sigma_n$ after the update
+\end{minipage}\hfill
+\begin{minipage}[b]{0.49\textwidth}\centering
+\includegraphics[width=\textwidth]{local_error.pdf}\\b) Shape error in the site
+\end{minipage}
+\caption{Local update of the global G1 model under a close-range campaign: refined region (green outlines) and
+shape error before and after.}
+\label{fig:local}
+\end{figure}
+
+\subsection{Photometry and Slopes}
+With a sparse survey alone (Table~\ref{tab:data}), the normals of an $n_r=6$, $p=4$ model are poorly determined:
+normal error \SI{13.5}{\degree} median and \SI{66}{\degree} at the 99th percentile, shape error \SI{1.34}{m} RMS.
+Adding twelve images under different illumination brings these to \SI{4.2}{\degree}, \SI{28}{\degree}, and
+\SI{0.78}{m}, and recovers the albedo map (a $\pm20\%$ dichotomy and a dark spot) with a relative error of 2.5\%
+RMS and 7.3\% at the 99th percentile (Fig.~\ref{fig:albedo}); the largest errors sit on the sharpest albedo
+transitions. For the global G1 model,
+with a density of \SI{1900}{kg/m^3} \cite{Fujiwara2006} and a rotation period of \SI{12.13}{h}, the mean slope is
+\SI{13.1}{\degree} against \SI{13.3}{\degree} for the truth normals under the same gravity, with an RMS error of
+\SI{3.0}{\degree}.
+
+\begin{figure}[!tbp]
+\centering
+\includegraphics[width=\textwidth]{photometry_albedo.pdf}
+\caption{Albedo of Itokawa in longitude and latitude of the reference ellipsoid: truth, joint geometric and
+photometric estimate, and relative error.}
+\label{fig:albedo}
+\end{figure}
+
+\subsection{Open Terrain}
+The Bennu terrain model is a closed tile (terrain, flat base, and side walls); only its terrain is scanned. The
+model starts from $4\times4$ patches \SI{15.3}{m} wide and is split, three times, where the normalized residual RMS
+of a patch exceeds 2, then refit globally: it ends with 616 patches, 572 of them at the finest level
+(\SI{1.9}{m} wide, Fig.~\ref{fig:terrain}b). The shape error is \SI{0.072}{m} median and \SI{0.15}{m} RMS, and
+it concentrates on the rims of the boulders (Fig.~\ref{fig:terrain}d). The normalized residual RMS is 9.5: with
+\SI{1.3}{cm} noise the residuals are set by edges and overhangs that \SI{1.9}{m} patches of a single-valued
+surface cannot follow, not by the noise; 2.8\% of the model area faces down where it folds over overhangs. The
+formal $\sigma_n$, \SI{1.7}{mm} median (Fig.~\ref{fig:terrain}c), is therefore again a lower bound.
+
+\begin{figure}[!tbp]
+\centering
+\includegraphics[width=\textwidth]{terrain_maps.pdf}
+\caption{Adaptive G1 model of the Bennu site in plan view: shaded height, patch layout, formal normal $1\sigma$,
+and truth $-$ model.}
+\label{fig:terrain}
+\end{figure}
+
+\subsection{Computational Cost}
+Figure~\ref{fig:resources} gives the single-core time per outer iteration and the working memory, the arrays a fit
+allocates plus the sparse factor, of global G1 fits with $n_r$ from 2 to 12 (\num{1158} to \num{41478}
+unknowns, \num{60000} points) and of local updates whose region grows by 0 to 3 rings around the refined patches
+(\num{1107} to \num{3255} unknowns, \num{90000} points); each case runs alone in a single-threaded process. The
+projection of the points costs \SIrange{0.34}{0.40}{s} per iteration whatever the model size, since it is linear
+in the points; the factorization and solve grow faster than linearly and dominate above about $10^4$ unknowns, with
+\SI{3.4}{s} of the \SI{4.4}{s} per iteration at \num{41478} unknowns. A global fit with \num{18438} unknowns
+takes \SI{30}{s} on one core and a local update \SIrange{5}{6}{s}. The working memory grows from \SI{61}{MB} to
+\SI{1.1}{GB} for the global fits, two thirds of it in the sparse assembly rather than in the factor, and stays
+below \SI{100}{MB} for the local updates, whose factor takes \SIrange{2}{10}{MB}. Points are projected and
+assembled in chunks of fixed size, so the memory does not grow with the cloud beyond the data themselves
+(21 numbers per point, \SI{10}{MB} for \num{60000} points). For reference, the figure marks \SI{128}{MB} and
+\SI{2}{GB}, the memory of a RAD750 3U board computer and of the Snapdragon 801 processor of the Ingenuity
+helicopter. % TODO: cite the BAE Systems RAD750 3U datasheet and a NASA/JPL source for Ingenuity.
+% Candidates: https://www.baesystems.com/en-us/dam/jcr:e2c04c2e-8dea-425c-8460-96a509a95111/16-f76-RAD750-3U-CompactPCI-datasheet-2025-web.2025-06-25-21-58-21.pdf
+% and https://indico.esa.int/event/225/contributions/4249/attachments/3355/4393/OBDP2019-S01-01-NASA_Dennehy_A_NASA_GNC_Viewpoint_on_On-Board_Processing.pdf
+These numbers are for a Python prototype on a laptop core; they show that local updates are small problems,
+within the memory of a radiation-hardened board computer, whereas global refits of $10^4$ unknowns or more need a
+newer processor class or the ground.
+
+\begin{figure}[!tbp]
+\centering
+\includegraphics[width=\textwidth]{resources.pdf}
+\caption{Single-core time per outer iteration and working memory against the number of unknowns, global G1 fits
+and local updates of Itokawa; dash-dotted: memory of two flight computers.}
+\label{fig:resources}
+\end{figure}
+
+% ---------------------------------------------------------------------------
+\section{Conclusions}
+B\'ezier patches on a cubed-sphere quadtree forest give small-body shape models whose resolution is set locally by
+patch size and degree, whose normals are continuous where G1 is imposed, and whose fit uses the full covariance of
+every point. Exact elimination makes every model C0, the method of multipliers makes it G1 to $10^{-7}$ degrees at
+no cost in accuracy, and an interior-penalty edge term keeps C0 models from folding. A local fit changes only the
+region it is given, keeps continuity across its border, and matches a global refit; with a few thousand unknowns
+it takes seconds on one core and less than \SI{100}{MB}, a size suited to onboard processing. The formal uncertainty along
+the normal follows from the factorization at no extra cost, but it describes the noise only: the actual errors of a
+model coarser than the terrain are several times larger, so the reported uncertainty must either be scaled or come
+with a resolution adapted to the data. Photometric images, added to the same normal equations, recover normals and
+albedo that sparse ranging cannot.
+
+\section*{Acknowledgments}
+The Itokawa shape model is from the Hayabusa mission (JAXA) via the NASA Planetary Data System; the Bennu terrain
+model is from the OSIRIS-REx mission. % TODO: confirm the sources of both models
+An AI assistant (Claude, Anthropic) was used to write and test the software and to draft this Note; the
+numbers and figures are produced by the released scripts. % TODO: author review statement
+
+\begin{thebibliography}{99}
+\bibitem{Werner1997} Werner, R.~A., and Scheeres, D.~J., ``Exterior Gravitation of a Polyhedron Derived and Compared
+with Harmonic and Mascon Gravitation Representations of Asteroid 4769 Castalia,'' \textit{Celestial Mechanics and
+Dynamical Astronomy}, Vol.~65, No.~3, 1997, pp.~313--344. \url{https://doi.org/10.1007/BF00053511}
+% TODO: verify the full author list (16 authors)
+\bibitem{Gaskell2008} Gaskell, R.~W., Barnouin-Jha, O.~S., Scheeres, D.~J., Konopliv, A.~S., Mukai, T., Abe, S.,
+Saito, J., Ishiguro, M., Kubota, T., Hashimoto, T., Kawaguchi, J., Yoshikawa, M., Shirakawa, K., Kominato, T.,
+Hirata, N., and Demura, H., ``Characterizing and Navigating Small Bodies with Imaging Data,'' \textit{Meteoritics
+\& Planetary Science}, Vol.~43, No.~6, 2008, pp.~1049--1061. \url{https://doi.org/10.1111/j.1945-5100.2008.tb00692.x}
+% TODO: verify the full author list
+\bibitem{Barnouin2020} Barnouin, O.~S., Daly, M.~G., Palmer, E.~E., et al., ``Digital Terrain Mapping by the
+OSIRIS-REx Mission,'' \textit{Planetary and Space Science}, Vol.~180, 2020, 104764.
+\url{https://doi.org/10.1016/j.pss.2019.104764}
+\bibitem{Farin2002} Farin, G., \textit{Curves and Surfaces for CAGD: A Practical Guide}, 5th ed., Morgan Kaufmann,
+San Francisco, CA, 2002.
+\bibitem{Ronchi1996} Ronchi, C., Iacono, R., and Paolucci, P.~S., ``The `Cubed Sphere': A New Method for the
+Solution of Partial Differential Equations in Spherical Geometry,'' \textit{Journal of Computational Physics},
+Vol.~124, No.~1, 1996, pp.~93--114. \url{https://doi.org/10.1006/jcph.1996.0047}
+\bibitem{Peters2002} Peters, J., ``Geometric Continuity,'' \textit{Handbook of Computer Aided Geometric Design},
+edited by G. Farin, J. Hoschek, and M.-S. Kim, North-Holland, Amsterdam, 2002, pp.~193--227.
+\url{https://doi.org/10.1016/B978-044451104-1/50009-5}
+\bibitem{Chen1992} Chen, Y., and Medioni, G., ``Object Modelling by Registration of Multiple Range Images,''
+\textit{Image and Vision Computing}, Vol.~10, No.~3, 1992, pp.~145--155.
+\url{https://doi.org/10.1016/0262-8856(92)90066-C}
+\bibitem{Wang2006} Wang, W., Pottmann, H., and Liu, Y., ``Fitting B-Spline Curves to Point Clouds by
+Curvature-Based Squared Distance Minimization,'' \textit{ACM Transactions on Graphics}, Vol.~25, No.~2, 2006,
+pp.~214--238. \url{https://doi.org/10.1145/1138450.1138453}
+\bibitem{Engel2002} Engel, G., Garikipati, K., Hughes, T.~J.~R., Larson, M.~G., Mazzei, L., and Taylor, R.~L.,
+``Continuous/Discontinuous Finite Element Approximations of Fourth-Order Elliptic Problems in Structural and
+Continuum Mechanics with Applications to Thin Beams and Plates, and Strain Gradient Elasticity,''
+\textit{Computer Methods in Applied Mechanics and Engineering}, Vol.~191, No.~34, 2002, pp.~3669--3750.
+\url{https://doi.org/10.1016/S0045-7825(02)00286-4}
+\bibitem{Brenner2005} Brenner, S.~C., and Sung, L.-Y., ``C0 Interior Penalty Methods for Fourth Order Elliptic
+Boundary Value Problems on Polygonal Domains,'' \textit{Journal of Scientific Computing}, Vol.~22, 2005,
+pp.~83--118. \url{https://doi.org/10.1007/s10915-004-4135-7}
+\bibitem{Hestenes1969} Hestenes, M.~R., ``Multiplier and Gradient Methods,'' \textit{Journal of Optimization Theory
+and Applications}, Vol.~4, No.~5, 1969, pp.~303--320. \url{https://doi.org/10.1007/BF00927673}
+\bibitem{Nocedal2006} Nocedal, J., and Wright, S.~J., \textit{Numerical Optimization}, 2nd ed., Springer, New York,
+2006. \url{https://doi.org/10.1007/978-0-387-40065-5}
+\bibitem{McEwen1991} McEwen, A.~S., ``Photometric Functions for Photoclinometry and Other Applications,''
+\textit{Icarus}, Vol.~92, No.~2, 1991, pp.~298--311. \url{https://doi.org/10.1016/0019-1035(91)90053-V}
+% TODO: full author list of the PDS data set
+\bibitem{GaskellItokawa} Gaskell, R., et al., ``Gaskell Itokawa Shape Model V1.0,'' HAY-A-AMICA-5-ITOKAWASHAPE-V1.0,
+NASA Planetary Data System, 2008.
+\bibitem{Fujiwara2006} Fujiwara, A., Kawaguchi, J., Yeomans, D.~K., Abe, M., Mukai, T., Okada, T., Saito, J., Yano,
+H., Yoshikawa, M., Scheeres, D.~J., Barnouin-Jha, O., Cheng, A.~F., Demura, H., Gaskell, R.~W., Hirata, N., Ikeda,
+H., Kominato, T., Miyamoto, H., Nakamura, A.~M., Nakamura, R., Sasaki, S., and Uesugi, K., ``The Rubble-Pile
+Asteroid Itokawa as Observed by Hayabusa,'' \textit{Science}, Vol.~312, No.~5778, 2006, pp.~1330--1334.
+\url{https://doi.org/10.1126/science.1125841}
+\end{thebibliography}
+
+\end{document}
